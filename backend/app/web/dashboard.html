@@ -60,6 +60,8 @@
   .delta { margin: 10px 0 0; font-weight: 550; }
   .delta.up { color: var(--up); }
   .delta.down { color: var(--down); }
+  .rates-line { font-size: 13px; margin: 10px 0 0; }
+  .rates-line:empty { display: none; }
   .notices { margin-top: 14px; display: flex; flex-direction: column; gap: 6px; }
   .notice { display: inline-flex; gap: 8px; align-items: baseline; background: var(--warn-soft); color: var(--warn); padding: 7px 12px; border-radius: 9px; font-size: 14px; width: fit-content; }
   .error-box { background: var(--warn-soft); color: var(--warn); border-radius: var(--radius); padding: 16px 18px; }
@@ -158,6 +160,7 @@
     <p class="total num" id="total">—</p>
     <p class="delta num" id="delta" hidden></p>
     <div class="notices" id="notices"></div>
+    <p class="muted rates-line" id="rates"></p>
   </section>
 
   <section class="card">
@@ -186,7 +189,7 @@
           <select id="f-account" required></select>
         </label>
         <div class="row-2">
-          <label>Balance (Rp)
+          <label><span id="f-amount-label">Balance (Rp)</span>
             <input id="f-amount" inputmode="decimal" autocomplete="off" placeholder="12.400.000" required>
           </label>
           <label>As of
@@ -228,6 +231,19 @@ const isBrokerage = (a) => a.account_type === "brokerage";
 const idr = new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 0, maximumFractionDigits: 0 });
 const oneDecimal = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 1 });
 const money = (v) => idr.format(Number(v));
+const foreignFormats = {};
+/** Format an amount in its own currency: Rp for IDR, e.g. US$120.50 for USD. */
+function moneyIn(v, currency) {
+  if (!currency || currency === "IDR") return money(v);
+  const f = foreignFormats[currency] || (foreignFormats[currency] =
+    new Intl.NumberFormat("en-US", { style: "currency", currency, currencyDisplay: "code", minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  return f.format(Number(v));
+}
+/** Latest IDR rate for a currency, from the last /net-worth response. */
+function rateFor(currency) {
+  const r = state.netWorth && (state.netWorth.exchange_rates || []).find((x) => x.currency === currency);
+  return r ? Number(r.rate) : null;
+}
 
 function compact(v) {
   const n = Number(v), a = Math.abs(n);
@@ -348,9 +364,11 @@ function renderHero() {
       : `<div class="notice">${esc(a.name)} has no balance yet, so it isn't counted.</div>`);
   }
   for (const a of nw.accounts_in_other_currencies) {
-    notices.push(`<div class="notice">${esc(a.name)} is in ${esc(a.currency)}, so it isn't counted in the Rupiah total.</div>`);
+    notices.push(`<div class="notice">${esc(a.name)} is in ${esc(a.currency)} and no exchange rate is available yet, so it isn't counted. It will be once the rate is fetched.</div>`);
   }
   $("notices").innerHTML = notices.join("");
+  $("rates").textContent = (nw.exchange_rates || []).map((r) =>
+    `${moneyIn(1, r.currency)} = ${money(r.rate)} (${fmtDate(r.rate_date)}, Yahoo Finance)`).join(" · ");
 }
 
 function visiblePoints() {
@@ -469,7 +487,8 @@ function renderAccounts() {
     rows.push(`<tr>
       <td><div class="acct-name">${esc(v.account.name)}${auto ? "" : stale}</div><div class="muted">${esc(v.account.source_name)}</div></td>
       <td class="hide-sm">${esc(fmtDate(v.snapshot_date))}<div class="muted">${auto ? "from holdings" : esc(ago(v.days_since_snapshot))}</div></td>
-      <td class="num">${esc(money(v.balance))}</td></tr>`);
+      <td class="num">${esc(money(v.balance))}${v.fx_rate == null ? "" :
+        `<div class="muted">${esc(moneyIn(v.native_balance, v.native_currency))} × ${esc(price.format(Number(v.fx_rate)))}</div>`}</td></tr>`);
   }
   for (const a of nw.accounts_without_snapshot) {
     rows.push(`<tr>
@@ -504,6 +523,7 @@ function renderAccountOptions() {
       `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("")}</optgroup>`).join("");
   if (previous && active.some((a) => a.id === previous)) select.value = previous;
   $("f-submit").disabled = active.length === 0;
+  updateAmountLabel();
 }
 
 // ---------- holdings ----------
@@ -776,9 +796,20 @@ async function refreshPrices(accountId, force = false) {
   }
 }
 
-async function refreshAll(force = false) {
-  const ids = Object.keys(state.holdings);
-  const changed = await Promise.all(ids.map((id) => refreshPrices(id, force)));
+async function refreshFx() {
+  const needsRates = state.accounts.some((a) => a.is_active && a.currency !== "IDR");
+  if (!needsRates) return false;
+  try {
+    const result = await api("/exchange-rates/refresh", { method: "POST" });
+    return !result.skipped && Object.keys(result.updated).length > 0;
+  } catch (_) {
+    return false;  // the last saved rate keeps being used
+  }
+}
+
+async function refreshAll(force = false, includePrices = true) {
+  const ids = includePrices ? Object.keys(state.holdings) : [];
+  const changed = await Promise.all([refreshFx(), ...ids.map((id) => refreshPrices(id, force))]);
   if (changed.some(Boolean)) await load();
   else renderHoldings();
 }
@@ -787,7 +818,8 @@ let refreshTimer = null;
 function startAutoRefresh() {
   if (refreshTimer) return;
   refreshTimer = setInterval(() => {
-    if (!document.hidden && marketOpen()) refreshAll();
+    // Exchange rates move around the clock; stock prices only in IDX hours.
+    if (!document.hidden) refreshAll(false, marketOpen());
   }, REFRESH_MS);
 }
 
@@ -825,9 +857,24 @@ function updatePreview() {
     preview.textContent = "Enter an amount like 12.400.000";
     preview.classList.add("bad");
   } else {
-    preview.textContent = "= " + money(parsed);
+    const currency = selectedCurrency();
+    const rate = currency === "IDR" ? null : rateFor(currency);
+    preview.textContent = "= " + moneyIn(parsed, currency) +
+      (rate ? ` ≈ ${money(Number(parsed) * rate)}` : "");
     preview.classList.remove("bad");
   }
+}
+
+function selectedCurrency() {
+  const a = state.accounts.find((x) => x.id === $("f-account").value);
+  return a ? a.currency : "IDR";
+}
+
+function updateAmountLabel() {
+  const currency = selectedCurrency();
+  $("f-amount-label").textContent = currency === "IDR" ? "Balance (Rp)" : `Balance (${currency})`;
+  $("f-amount").placeholder = currency === "IDR" ? "12.400.000" : "120.50";
+  updatePreview();
 }
 
 function toast(message) {
@@ -860,7 +907,7 @@ async function submit(e) {
     $("f-amount").value = "";
     $("f-note").value = "";
     updatePreview();
-    toast(`Saved ${name}: ${money(balance)}`);
+    toast(`Saved ${name}: ${moneyIn(balance, selectedCurrency())}`);
     await load();
   } catch (err) {
     error.textContent = err.message;
@@ -875,6 +922,7 @@ async function submit(e) {
 $("f-date").value = todayIso();
 $("f-date").max = todayIso();
 $("f-amount").addEventListener("input", updatePreview);
+$("f-account").addEventListener("change", updateAmountLabel);
 $("form").addEventListener("submit", submit);
 
 document.querySelector(".ranges").addEventListener("click", (e) => {
@@ -895,6 +943,7 @@ $("accounts").addEventListener("click", (e) => {
   const btn = e.target.closest("[data-pick]");
   if (!btn) return;
   $("f-account").value = btn.dataset.pick;
+  updateAmountLabel();
   $("f-amount").focus();
 });
 

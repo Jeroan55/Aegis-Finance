@@ -6,6 +6,7 @@ about 15 minutes. Callers must treat every fetch as fallible and keep the
 last saved price when one fails.
 
 IDX tickers are queried with Yahoo's ".JK" suffix (BBRI -> BBRI.JK).
+Exchange rates use Yahoo's currency-pair symbols (USD->IDR is "USDIDR=X").
 """
 
 import json
@@ -43,7 +44,7 @@ class Quote:
     as_of: date
 
 
-def parse_chart_response(symbol: str, payload: dict) -> Quote:
+def parse_chart_response(symbol: str, payload: dict, expected_currency: str = EXPECTED_CURRENCY) -> Quote:
     """Extract the latest price from a Yahoo chart response. Raises PriceError."""
     chart = payload.get("chart") or {}
     error = chart.get("error")
@@ -55,7 +56,7 @@ def parse_chart_response(symbol: str, payload: dict) -> Quote:
     meta = results[0].get("meta") or {}
 
     currency = meta.get("currency")
-    if currency != EXPECTED_CURRENCY:
+    if currency != expected_currency:
         raise PriceError(f"{symbol}: unexpected currency {currency!r}")
 
     raw_price = meta.get("regularMarketPrice")
@@ -79,30 +80,42 @@ def parse_chart_response(symbol: str, payload: dict) -> Quote:
     return Quote(symbol=symbol, price=price, as_of=as_of)
 
 
-def fetch_quote(symbol: str) -> Quote:
-    """Fetch one ticker's latest price. Raises PriceError on any failure."""
-    yahoo_symbol = urllib.parse.quote(symbol.upper() + EXCHANGE_SUFFIX)
+def _fetch_chart(yahoo_symbol: str, label: str, expected_currency: str) -> Quote:
+    """Fetch the latest value for a Yahoo symbol. Raises PriceError on any failure."""
+    quoted = urllib.parse.quote(yahoo_symbol)
     last_error: Exception | None = None
     for host in _HOSTS:
-        url = f"https://{host}/v8/finance/chart/{yahoo_symbol}?range=1d&interval=1d"
+        url = f"https://{host}/v8/finance/chart/{quoted}?range=1d&interval=1d"
         request = urllib.request.Request(url, headers=_HEADERS)
         try:
             with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
                 payload = json.load(response)
-            return parse_chart_response(symbol.upper(), payload)
+            return parse_chart_response(label, payload, expected_currency)
         except urllib.error.HTTPError as exc:
             # 404 carries a JSON body explaining an unknown symbol; surface it.
             try:
-                return parse_chart_response(symbol.upper(), json.load(exc))
+                return parse_chart_response(label, json.load(exc), expected_currency)
             except PriceError as parsed:
                 last_error = parsed
             except Exception:
-                last_error = PriceError(f"{symbol}: HTTP {exc.code} from {host}")
+                last_error = PriceError(f"{label}: HTTP {exc.code} from {host}")
         except PriceError:
             raise  # a valid response that says the symbol has no usable price
         except Exception as exc:  # network errors, timeouts, bad JSON
-            last_error = PriceError(f"{symbol}: {exc}")
-    raise last_error or PriceError(f"{symbol}: unknown error")
+            last_error = PriceError(f"{label}: {exc}")
+    raise last_error or PriceError(f"{label}: unknown error")
+
+
+def fetch_quote(symbol: str) -> Quote:
+    """Fetch one IDX ticker's latest price in IDR. Raises PriceError on any failure."""
+    symbol = symbol.upper()
+    return _fetch_chart(symbol + EXCHANGE_SUFFIX, symbol, EXPECTED_CURRENCY)
+
+
+def fetch_fx_rate(base: str, quote: str = EXPECTED_CURRENCY) -> Quote:
+    """Fetch how many `quote` units one `base` unit buys (e.g. USD -> IDR). Raises PriceError."""
+    base, quote = base.upper(), quote.upper()
+    return _fetch_chart(f"{base}{quote}=X", f"{base}/{quote}", quote)
 
 
 def fetch_quotes(symbols: list[str]) -> tuple[dict[str, Quote], dict[str, str]]:

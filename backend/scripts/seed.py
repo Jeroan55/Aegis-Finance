@@ -20,9 +20,14 @@ from app.models.enums import FinancialAccountType, FinancialSourceType
 ACCOUNTS = [
     ("BCA", FinancialSourceType.BANK, "BCA Tahapan", FinancialAccountType.SAVINGS, "IDR"),
     ("Stockbit", FinancialSourceType.INVESTMENT_PLATFORM, "Stockbit", FinancialAccountType.BROKERAGE, "IDR"),
-    # Examples for other banks:
+    ("Jenius", FinancialSourceType.BANK, "Jenius", FinancialAccountType.SAVINGS, "IDR"),
+    ("Krom", FinancialSourceType.BANK, "Krom", FinancialAccountType.SAVINGS, "IDR"),
+    ("DANA", FinancialSourceType.E_WALLET, "DANA", FinancialAccountType.E_WALLET, "IDR"),
+    # PayPal balances are entered in USD and converted to IDR at the daily rate.
+    ("PayPal", FinancialSourceType.E_WALLET, "PayPal", FinancialAccountType.E_WALLET, "USD"),
+    # More examples:
     # ("Mandiri", FinancialSourceType.BANK, "Mandiri Tabungan", FinancialAccountType.SAVINGS, "IDR"),
-    # ("Jago", FinancialSourceType.BANK, "Jago Main Pocket", FinancialAccountType.SAVINGS, "IDR"),
+    # ("GoPay", FinancialSourceType.E_WALLET, "GoPay", FinancialAccountType.E_WALLET, "IDR"),
 ]
 
 # Authentication is not implemented yet. "!" can never match a real password

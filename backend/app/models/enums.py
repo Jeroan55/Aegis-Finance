@@ -11,6 +11,7 @@ import enum
 class FinancialSourceType(str, enum.Enum):
     BANK = "bank"
     INVESTMENT_PLATFORM = "investment_platform"
+    E_WALLET = "e_wallet"
     OTHER = "other"
 
 
@@ -18,6 +19,7 @@ class FinancialAccountType(str, enum.Enum):
     SAVINGS = "savings"
     CHECKING = "checking"
     BROKERAGE = "brokerage"
+    E_WALLET = "e_wallet"
     OTHER = "other"
 
 

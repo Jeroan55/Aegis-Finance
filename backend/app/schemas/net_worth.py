@@ -5,7 +5,7 @@ Money is exchanged as Decimal; Pydantic serialises Decimal to a JSON string
 """
 
 import uuid
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -51,9 +51,18 @@ class SnapshotRead(BaseModel):
 
 class AccountValueRead(BaseModel):
     account: AccountSummary
-    balance: Decimal
+    balance: Decimal = Field(description="Value in the base currency (IDR); used in the total.")
     snapshot_date: date
     days_since_snapshot: int
+    native_balance: Decimal = Field(description="Balance in the account's own currency.")
+    native_currency: str
+    fx_rate: Decimal | None = Field(description="Rate used to convert to IDR; null for IDR accounts.")
+
+
+class RateUsedRead(BaseModel):
+    currency: str
+    rate: Decimal = Field(description="IDR per one unit of `currency`.")
+    rate_date: date
 
 
 class SourceTotalRead(BaseModel):
@@ -72,8 +81,9 @@ class NetWorthRead(BaseModel):
         description="Active accounts with no balance recorded yet; not included in the total."
     )
     accounts_in_other_currencies: list[AccountSummary] = Field(
-        description="Active accounts not in the base currency; not included in the total."
+        description="Active accounts in a currency with no exchange rate yet; not included in the total."
     )
+    exchange_rates: list[RateUsedRead] = Field(description="Exchange rates used for conversion.")
 
 
 class HistoryPointRead(BaseModel):
@@ -84,3 +94,15 @@ class HistoryPointRead(BaseModel):
 class NetWorthHistoryRead(BaseModel):
     currency: str
     points: list[HistoryPointRead]
+
+
+class FxRateRead(BaseModel):
+    rate: Decimal
+    as_of: date
+
+
+class FxRefreshRead(BaseModel):
+    updated: dict[str, FxRateRead] = Field(description="Currencies whose rate was fetched, e.g. {'USD': {...}}.")
+    failed: dict[str, str] = Field(description="Currencies that couldn't be fetched, with the reason.")
+    skipped: bool = Field(description="True if rates were refreshed recently; the previous result is returned.")
+    fetched_at: datetime | None

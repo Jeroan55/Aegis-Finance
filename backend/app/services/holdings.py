@@ -267,13 +267,14 @@ _refresh_lock = threading.Lock()
 def refresh_prices(
     session: Session,
     account: FinancialAccount,
-    fetcher: Callable[[list[str]], tuple[dict, dict]] = prices.fetch_quotes,
+    fetcher: Callable[[list[str]], tuple[dict, dict]] | None = None,
     force: bool = False,
 ) -> PriceRefresh:
     """Fetch the latest price for every stock in the account, then save the account value.
 
     Stocks whose price can't be fetched keep their last saved price. Does not commit.
     """
+    fetcher = fetcher or prices.fetch_quotes  # looked up at call time so tests can patch it
     now = time.monotonic()
     with _refresh_lock:
         last = _last_refresh.get(account.id)

@@ -30,6 +30,7 @@ EXPECTED_TABLES = {
     "financial_sources",
     "financial_accounts",
     "assets",
+    "exchange_rates",
     "asset_positions",
 }
 
