@@ -1,9 +1,9 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Numeric, UniqueConstraint, func
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Numeric, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -34,6 +34,10 @@ class AssetPosition(Base):
         CheckConstraint(
             "current_price IS NULL OR current_price >= 0",
             name="current_price_non_negative",
+        ),
+        CheckConstraint(
+            "(current_price IS NULL) = (current_price_date IS NULL)",
+            name="current_price_has_date",
         ),
     )
 
@@ -71,6 +75,12 @@ class AssetPosition(Base):
     # Latest known market price; NULL until a price has been recorded.
     current_price: Mapped[Decimal | None] = mapped_column(
         PRICE_TYPE,
+        nullable=True,
+    )
+
+    # The date current_price applies to, so stale prices can be flagged.
+    current_price_date: Mapped[date | None] = mapped_column(
+        Date,
         nullable=True,
     )
 

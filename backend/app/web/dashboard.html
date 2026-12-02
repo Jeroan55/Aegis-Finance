@@ -92,7 +92,7 @@
   .bar-fill { height: 100%; background: var(--accent); border-radius: 99px; }
 
   form { display: grid; gap: 12px; }
-  label { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
+  label { display: grid; gap: 5px; font-size: 13px; color: var(--muted); align-content: start; }
   input, select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; width: 100%; }
   input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -113,6 +113,35 @@
   .link-btn { border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; padding: 0; }
   @media (max-width: 560px) { .hide-sm { display: none; } td, th { padding-left: 4px; padding-right: 4px; } }
 
+
+  .holdings-summary { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: -4px 0 14px; font-size: 14px; }
+  .holdings-summary b { font-weight: 620; }
+  .up { color: var(--up); }
+  .down { color: var(--down); }
+  .actions { white-space: nowrap; }
+  .actions .link-btn { margin-left: 12px; font-weight: 550; }
+  .link-btn.danger { color: var(--down); }
+  .secondary { border: 1px solid var(--line); background: transparent; color: var(--ink); font: inherit; font-weight: 550; padding: 7px 12px; border-radius: 9px; cursor: pointer; }
+  .holding-form { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 16px; }
+  .row-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  @media (max-width: 640px) { .row-3 { grid-template-columns: 1fr 1fr; } }
+  .form-buttons { display: flex; gap: 10px; }
+  .hint { font-size: 12px; color: var(--muted); }
+  .table-scroll { overflow-x: auto; }
+  .price-line { font-size: 13px; margin: -6px 0 12px; }
+  .cash-form { display: inline-flex; align-items: center; gap: 8px; }
+  .cash-form input { width: 150px; padding: 4px 8px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  th.r, td.r { text-align: right; }
+  .show-sm { display: none; }
+  .show-sm .link-btn { margin: 4px 14px 0 0; font-weight: 550; }
+  .pct { white-space: nowrap; }
+  input[name="symbol"] { text-transform: uppercase; }
+  @media (max-width: 560px) {
+    .show-sm { display: block; }
+    .pct { display: block; }
+    .co-name { display: none; }
+  }
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px); background: var(--ink); color: var(--card); padding: 10px 16px; border-radius: 10px; font-size: 14px; opacity: 0; transition: all 0.2s; pointer-events: none; }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 </style>
@@ -174,6 +203,8 @@
     </section>
   </div>
 
+  <div id="holdings"></div>
+
   <section class="card" style="margin-top:20px">
     <div class="card-head"><h2>Accounts</h2></div>
     <table>
@@ -189,7 +220,8 @@
 
 const STALE_DAYS = 7;
 const $ = (id) => document.getElementById(id);
-const state = { netWorth: null, history: [], accounts: [], rangeDays: 0 };
+const state = { netWorth: null, history: [], accounts: [], holdings: {}, prices: {}, rangeDays: 0 };
+const isBrokerage = (a) => a.account_type === "brokerage";
 
 // ---------- formatting ----------
 
@@ -269,6 +301,9 @@ async function load() {
     state.netWorth = netWorth;
     state.history = history.points;
     state.accounts = accounts;
+    const brokers = accounts.filter((a) => a.is_active && a.account_type === "brokerage");
+    const summaries = await Promise.all(brokers.map((a) => api(`/accounts/${encodeURIComponent(a.id)}/holdings`)));
+    state.holdings = Object.fromEntries(summaries.map((h) => [h.account_id, h]));
     render();
   } catch (err) {
     $("total").textContent = "—";
@@ -282,6 +317,7 @@ function render() {
   renderHero();
   renderChart();
   renderBars();
+  renderHoldings();
   renderAccounts();
   renderAccountOptions();
 }
@@ -307,7 +343,9 @@ function renderHero() {
 
   const notices = [];
   for (const a of nw.accounts_without_snapshot) {
-    notices.push(`<div class="notice">${esc(a.name)} has no balance yet, so it isn't counted.</div>`);
+    notices.push(isBrokerage(a)
+      ? `<div class="notice">Add your ${esc(a.name)} stocks or cash below to count ${esc(a.name)}.</div>`
+      : `<div class="notice">${esc(a.name)} has no balance yet, so it isn't counted.</div>`);
   }
   for (const a of nw.accounts_in_other_currencies) {
     notices.push(`<div class="notice">${esc(a.name)} is in ${esc(a.currency)}, so it isn't counted in the Rupiah total.</div>`);
@@ -427,16 +465,19 @@ function renderAccounts() {
   const rows = [];
   for (const v of nw.accounts) {
     const stale = v.days_since_snapshot >= STALE_DAYS ? `<span class="badge">Stale</span>` : "";
+    const auto = isBrokerage(v.account);
     rows.push(`<tr>
-      <td><div class="acct-name">${esc(v.account.name)}${stale}</div><div class="muted">${esc(v.account.source_name)}</div></td>
-      <td class="hide-sm">${esc(fmtDate(v.snapshot_date))}<div class="muted">${esc(ago(v.days_since_snapshot))}</div></td>
+      <td><div class="acct-name">${esc(v.account.name)}${auto ? "" : stale}</div><div class="muted">${esc(v.account.source_name)}</div></td>
+      <td class="hide-sm">${esc(fmtDate(v.snapshot_date))}<div class="muted">${auto ? "from holdings" : esc(ago(v.days_since_snapshot))}</div></td>
       <td class="num">${esc(money(v.balance))}</td></tr>`);
   }
   for (const a of nw.accounts_without_snapshot) {
     rows.push(`<tr>
       <td><div class="acct-name">${esc(a.name)}</div><div class="muted">${esc(a.source_name)}</div></td>
       <td class="hide-sm muted">Never</td>
-      <td><button class="link-btn" type="button" data-pick="${esc(a.id)}">Add balance</button></td></tr>`);
+      <td>${isBrokerage(a)
+        ? `<button class="link-btn" type="button" data-goto-holdings="${esc(a.id)}">Add stocks</button>`
+        : `<button class="link-btn" type="button" data-pick="${esc(a.id)}">Add balance</button>`}</td></tr>`);
   }
   for (const a of nw.accounts_in_other_currencies) {
     rows.push(`<tr>
@@ -451,7 +492,8 @@ function renderAccounts() {
 function renderAccountOptions() {
   const select = $("f-account");
   const previous = select.value;
-  const active = state.accounts.filter((a) => a.is_active);
+  // Brokerage accounts are valued automatically from their holdings.
+  const active = state.accounts.filter((a) => a.is_active && !isBrokerage(a));
   const bySource = new Map();
   for (const a of active) {
     if (!bySource.has(a.source_name)) bySource.set(a.source_name, []);
@@ -462,6 +504,314 @@ function renderAccountOptions() {
       `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("")}</optgroup>`).join("");
   if (previous && active.some((a) => a.id === previous)) select.value = previous;
   $("f-submit").disabled = active.length === 0;
+}
+
+// ---------- holdings ----------
+
+const LOT = 100;
+const qty = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 });
+const price = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 });
+const grouped = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 8 });
+const editing = {};   // account id -> symbol being edited ("" = adding new), absent = form closed
+
+/** Multiply a plain decimal string by 10^places without floating point ("15.5", 2 -> "1550"). */
+function shiftDecimal(str, places) {
+  const neg = str.startsWith("-");
+  const [int, frac = ""] = str.replace("-", "").split(".");
+  const padded = frac.padEnd(places, "0");
+  let whole = (int + padded.slice(0, places)).replace(/^0+(?=\d)/, "");
+  const rest = padded.slice(places).replace(/0+$/, "");
+  return (neg ? "-" : "") + whole + (rest ? "." + rest : "");
+}
+
+function gainHtml(gain, pct) {
+  if (gain === null) return `<span class="muted">—</span>`;
+  const n = Number(gain);
+  const cls = n > 0 ? "up" : n < 0 ? "down" : "";
+  const sign = n > 0 ? "+" : n < 0 ? "−" : "";
+  const pctText = pct === null ? "" : ` <span class="pct ${cls}">(${sign}${qty.format(Math.abs(Number(pct)))}%)</span>`;
+  return `<span class="${cls}">${sign}${esc(money(Math.abs(n)))}</span>${pctText}`;
+}
+
+function renderHoldings() {
+  const root = $("holdings");
+  const brokers = state.accounts.filter((a) => a.is_active && a.account_type === "brokerage");
+  root.innerHTML = brokers.map((a) => holdingsCard(a, state.holdings[a.id])).join("");
+}
+
+function holdingsCard(account, h) {
+  if (!h) return "";
+  const id = esc(account.id);
+  const rows = h.positions.map((p) => {
+    const priceStale = p.current_price_date &&
+      (toDate(todayIso()) - toDate(p.current_price_date)) / DAY >= STALE_DAYS;
+    const lastPrice = p.current_price === null
+      ? `<span class="muted">No price</span>`
+      : `${esc(price.format(Number(p.current_price)))}${priceStale ? '<span class="badge">Stale</span>' : ""}
+         <div class="muted">${esc(fmtDate(p.current_price_date))}</div>`;
+    const buttons = `<button class="link-btn" type="button" data-hedit="${id}" data-symbol="${esc(p.symbol)}">Edit</button><button class="link-btn danger" type="button" data-hremove="${id}" data-symbol="${esc(p.symbol)}">Remove</button>`;
+    return `<tr>
+      <td><div class="acct-name">${esc(p.symbol)}</div><div class="muted co-name">${esc(p.name === p.symbol ? "" : p.name)}</div>
+        <div class="show-sm muted num">${esc(qty.format(Number(p.quantity) / LOT))} lots</div><div class="show-sm">${buttons}</div></td>
+      <td class="num r hide-sm">${esc(qty.format(Number(p.quantity) / LOT))}</td>
+      <td class="num r hide-sm">${esc(price.format(Number(p.average_price)))}</td>
+      <td class="num r hide-sm">${lastPrice}</td>
+      <td class="num r">${p.market_value === null ? '<span class="muted">—</span>' : esc(money(p.market_value))}</td>
+      <td class="num r">${gainHtml(p.gain, p.gain_pct)}</td>
+      <td class="actions hide-sm">${buttons}</td>
+    </tr>`;
+  }).join("");
+
+  const cashEditing = state.cashEditing === account.id;
+  const cashText = h.cash_balance === null ? `<span class="muted">not set</span>` : `<b class="num">${esc(money(h.cash_balance))}</b>`;
+  const summary = [
+    `<span>Account value <b class="num">${esc(money(h.account_value))}</b></span>`,
+    `<span>Stocks <b class="num">${esc(money(h.total_value))}</b></span>`,
+    cashEditing
+      ? `<form class="cash-form" data-cash-form="${id}" novalidate>
+           <label class="sr-only" for="cash-${id}">Cash in RDN</label>
+           <span>Cash in RDN</span>
+           <input id="cash-${id}" name="cash" inputmode="decimal" value="${h.cash_balance === null ? "" : esc(grouped.format(Number(h.cash_balance)))}" placeholder="0">
+           <button class="link-btn" type="submit">Save</button>
+           <button class="link-btn" type="button" data-cash-cancel="${id}" style="color:var(--muted)">Cancel</button>
+         </form>`
+      : `<span>Cash in RDN ${cashText} <button class="link-btn" type="button" data-cash-edit="${id}">${h.cash_balance === null ? "Add" : "Edit"}</button></span>`,
+  ];
+  if (h.positions.length) {
+    summary.push(`<span>Gain/loss <b class="num">${gainHtml(h.total_gain, h.total_gain_pct)}</b></span>`);
+  }
+  const cashError = state.cashError && state.cashError.id === account.id
+    ? `<p class="form-error" role="alert" style="margin:-6px 0 12px">${esc(state.cashError.message)}</p>` : "";
+  const ps = state.prices[account.id];
+  let priceLine = "";
+  if (h.positions.length) {
+    const when = ps && ps.at ? `updated ${ps.at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : "not refreshed yet";
+    priceLine = `<div class="price-line muted">Prices from Yahoo Finance, usually ~15 min delayed · ${esc(when)}${
+      marketOpen() ? " · auto-refresh every 5 min" : " · market closed"} ·
+      <button class="link-btn" type="button" data-refresh="${id}" ${ps && ps.busy ? "disabled" : ""}>${ps && ps.busy ? "Refreshing…" : "Refresh now"}</button></div>`;
+  }
+  const failed = ps && ps.failed ? Object.keys(ps.failed) : [];
+  const priceNotice = ps && ps.error
+    ? `<div class="notice" style="margin-bottom:12px">Couldn't reach Yahoo Finance (${esc(ps.error)}). Showing your last saved prices.</div>`
+    : failed.length
+      ? `<div class="notice" style="margin-bottom:12px">Couldn't fetch ${esc(failed.join(", "))}, so the last saved price is shown. Check the ticker, or type the price in with Edit.</div>`
+      : "";
+  const notices = h.unpriced_symbols.length
+    ? `<div class="notice" style="margin-bottom:12px">${esc(h.unpriced_symbols.join(", "))} ${h.unpriced_symbols.length === 1 ? "has" : "have"} no price, so ${h.unpriced_symbols.length === 1 ? "it isn't" : "they aren't"} in the value or gain.</div>`
+    : "";
+
+  const table = h.positions.length ? `
+    <div class="table-scroll"><table>
+      <thead><tr><th>Stock</th><th class="r hide-sm">Lots</th><th class="r hide-sm">Avg price</th><th class="r hide-sm">Last price</th><th class="r">Value</th><th class="r">Gain/loss</th><th class="hide-sm"></th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table></div>` : `<p class="muted" style="margin:0">No stocks recorded yet. Add what you hold in ${esc(account.name)}; prices then update automatically, and ${esc(account.name)}'s value (stocks + cash) counts towards your net worth.</p>`;
+
+  return `<section class="card" style="margin-top:20px" data-holdings-card="${id}">
+    <div class="card-head"><h2>${esc(account.name)} holdings</h2>
+      <button class="secondary" type="button" data-hadd="${id}">Add stock</button></div>
+    <div class="holdings-summary">${summary.join("")}</div>
+    ${cashError}
+    ${priceLine}
+    ${priceNotice}
+    ${notices}
+    ${table}
+    ${account.id in editing ? holdingForm(account, h) : ""}
+  </section>`;
+}
+
+function holdingForm(account, h) {
+  const symbol = editing[account.id];
+  const p = symbol ? h.positions.find((x) => x.symbol === symbol) : null;
+  const v = (x) => (x === null || x === undefined ? "" : esc(x));
+  const lots = p ? String(Number(p.quantity) / LOT) : "";
+  return `<form class="holding-form" data-hform="${esc(account.id)}" novalidate>
+    <div class="row-3">
+      <label>Ticker
+        <input name="symbol" value="${v(p && p.symbol)}" ${p ? "readonly" : ""} placeholder="BBRI" maxlength="12" autocapitalize="characters" required>
+      </label>
+      <label>Lots
+        <input name="lots" inputmode="decimal" value="${v(lots)}" placeholder="15" required>
+        <span class="hint">1 lot = 100 shares</span>
+      </label>
+      <label>Avg price (Rp/share)
+        <input name="avg" inputmode="decimal" value="${v(p && Number(p.average_price))}" placeholder="4.325" required>
+      </label>
+      <label>Last price (Rp/share)
+        <input name="price" inputmode="decimal" value="${v(p && p.current_price !== null ? Number(p.current_price) : "")}" placeholder="optional">
+        <span class="hint">Updated automatically when available</span>
+      </label>
+      <label>Price date
+        <input name="price_date" type="date" value="${todayIso()}" max="${todayIso()}">
+      </label>
+      <label>Company name
+        <input name="name" value="${v(p && p.name !== p.symbol ? p.name : "")}" placeholder="optional" maxlength="150">
+      </label>
+    </div>
+    <p class="form-error" data-herror role="alert" hidden></p>
+    <div class="form-buttons" style="margin-top:12px">
+      <button class="primary" type="submit">${p ? "Save changes" : "Add stock"}</button>
+      <button class="secondary" type="button" data-hcancel="${esc(account.id)}">Cancel</button>
+    </div>
+  </form>`;
+}
+
+async function saveHolding(form) {
+  const accountId = form.dataset.hform;
+  const f = form.elements;
+  const err = form.querySelector("[data-herror]");
+  const fail = (msg, field) => { err.textContent = msg; err.hidden = false; if (field) field.focus(); };
+  err.hidden = true;
+
+  const symbol = f.symbol.value.trim().toUpperCase();
+  if (!/^[A-Z0-9]{1,12}$/.test(symbol)) return fail("Enter a ticker like BBRI.", f.symbol);
+  const lots = parseAmount(f.lots.value);
+  if (lots === null || Number(lots) <= 0) return fail("Enter how many lots you hold, e.g. 15.", f.lots);
+  const shares = shiftDecimal(lots, 2);
+  const avg = parseAmount(f.avg.value);
+  if (avg === null || Number(avg) < 0) return fail("Enter your average price per share, e.g. 4.325.", f.avg);
+  let current = null;
+  if (f.price.value.trim()) {
+    current = parseAmount(f.price.value);
+    if (current === null || Number(current) < 0) return fail("Enter the last price per share, or leave it empty.", f.price);
+  }
+
+  const button = form.querySelector("button[type=submit]");
+  button.disabled = true;
+  try {
+    await api(`/accounts/${encodeURIComponent(accountId)}/holdings/${encodeURIComponent(symbol)}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        quantity: shares,
+        average_price: avg,
+        current_price: current,
+        current_price_date: current === null ? null : (f.price_date.value || null),
+        name: f.name.value.trim() || null,
+      }),
+    });
+    const isNew = editing[accountId] === "";
+    delete editing[accountId];
+    toast(`Saved ${symbol}`);
+    await load();
+    if (isNew && await refreshPrices(accountId, true)) await load();  // fetch the new stock's live price now
+  } catch (e) {
+    fail(e.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function removeHolding(btn) {
+  if (btn.dataset.confirming !== "1") {
+    btn.dataset.confirming = "1";
+    btn.textContent = "Confirm remove";
+    setTimeout(() => { if (btn.isConnected) { btn.dataset.confirming = ""; btn.textContent = "Remove"; } }, 4000);
+    return;
+  }
+  try {
+    await api(`/accounts/${encodeURIComponent(btn.dataset.hremove)}/holdings/${encodeURIComponent(btn.dataset.symbol)}`, { method: "DELETE" });
+    toast(`Removed ${btn.dataset.symbol}`);
+    await load();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+$("holdings").addEventListener("click", (e) => {
+  const t = e.target.closest("button");
+  if (!t) return;
+  if (t.dataset.refresh) { refreshAll(true); return; }
+  if (t.dataset.cashEdit) { state.cashEditing = t.dataset.cashEdit; state.cashError = null; renderHoldings();
+    const input = document.getElementById(`cash-${t.dataset.cashEdit}`); if (input) input.focus(); return; }
+  if (t.dataset.cashCancel) { state.cashEditing = null; state.cashError = null; renderHoldings(); return; }
+  if (t.dataset.hadd) { editing[t.dataset.hadd] = ""; renderHoldings(); focusForm(t.dataset.hadd, "symbol"); }
+  else if (t.dataset.hedit) { editing[t.dataset.hedit] = t.dataset.symbol; renderHoldings(); focusForm(t.dataset.hedit, "price"); }
+  else if (t.dataset.hcancel) { delete editing[t.dataset.hcancel]; renderHoldings(); }
+  else if (t.dataset.hremove) { removeHolding(t); }
+});
+$("holdings").addEventListener("submit", (e) => {
+  const cashForm = e.target.closest("[data-cash-form]");
+  if (cashForm) { e.preventDefault(); saveCash(cashForm); return; }
+  const form = e.target.closest("[data-hform]");
+  if (!form) return;
+  e.preventDefault();
+  saveHolding(form);
+});
+
+function focusForm(accountId, field) {
+  const form = document.querySelector(`[data-hform="${CSS.escape(accountId)}"]`);
+  if (form) { form.scrollIntoView({ block: "nearest", behavior: "smooth" }); form.elements[field].focus(); }
+}
+
+// ---------- live prices ----------
+
+const REFRESH_MS = 5 * 60 * 1000;
+const wibParts = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Jakarta", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+/** Roughly IDX trading hours: weekdays 08:55–16:20 WIB (public holidays not known). */
+function marketOpen(now = new Date()) {
+  const parts = Object.fromEntries(wibParts.formatToParts(now).map((p) => [p.type, p.value]));
+  if (parts.weekday === "Sat" || parts.weekday === "Sun") return false;
+  const minutes = Number(parts.hour) * 60 + Number(parts.minute);
+  return minutes >= 8 * 60 + 55 && minutes <= 16 * 60 + 20;
+}
+
+async function refreshPrices(accountId, force = false) {
+  const h = state.holdings[accountId];
+  if (!h || !h.positions.length) return false;
+  const ps = state.prices[accountId] || (state.prices[accountId] = {});
+  if (ps.busy) return false;
+  ps.busy = true;
+  renderHoldings();
+  try {
+    const result = await api(`/accounts/${encodeURIComponent(accountId)}/prices/refresh${force ? "?force=true" : ""}`, { method: "POST" });
+    ps.error = null;
+    if (result.fetched_at) ps.at = new Date(result.fetched_at);
+    ps.failed = result.failed;
+    return !result.skipped;
+  } catch (e) {
+    ps.error = e.message;
+    return false;
+  } finally {
+    ps.busy = false;
+  }
+}
+
+async function refreshAll(force = false) {
+  const ids = Object.keys(state.holdings);
+  const changed = await Promise.all(ids.map((id) => refreshPrices(id, force)));
+  if (changed.some(Boolean)) await load();
+  else renderHoldings();
+}
+
+let refreshTimer = null;
+function startAutoRefresh() {
+  if (refreshTimer) return;
+  refreshTimer = setInterval(() => {
+    if (!document.hidden && marketOpen()) refreshAll();
+  }, REFRESH_MS);
+}
+
+// ---------- cash ----------
+
+async function saveCash(form) {
+  const accountId = form.dataset.cashForm;
+  const raw = form.elements.cash.value;
+  const amount = raw.trim() === "" ? "0" : parseAmount(raw);
+  if (amount === null || Number(amount) < 0) {
+    state.cashError = { id: accountId, message: "Enter the cash amount, e.g. 1.500.000 (or 0)." };
+    renderHoldings();
+    return;
+  }
+  try {
+    await api(`/accounts/${encodeURIComponent(accountId)}/cash`, { method: "PUT", body: JSON.stringify({ cash_balance: amount }) });
+    state.cashEditing = null;
+    state.cashError = null;
+    toast(`Saved cash: ${money(amount)}`);
+    await load();
+  } catch (e) {
+    state.cashError = { id: accountId, message: e.message };
+    renderHoldings();
+  }
 }
 
 // ---------- form ----------
@@ -536,6 +886,12 @@ document.querySelector(".ranges").addEventListener("click", (e) => {
 });
 
 $("accounts").addEventListener("click", (e) => {
+  const go = e.target.closest("[data-goto-holdings]");
+  if (go) {
+    const card = document.querySelector(`[data-holdings-card="${CSS.escape(go.dataset.gotoHoldings)}"]`);
+    if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
   const btn = e.target.closest("[data-pick]");
   if (!btn) return;
   $("f-account").value = btn.dataset.pick;
@@ -548,7 +904,7 @@ window.addEventListener("resize", () => {
   resizeTimer = setTimeout(() => state.netWorth && renderChart(), 120);
 });
 
-load();
+load().then(() => { refreshAll(); startAutoRefresh(); });
 </script>
 </body>
 </html>

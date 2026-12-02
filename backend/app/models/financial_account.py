@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
@@ -9,6 +10,7 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     ForeignKeyConstraint,
+    Numeric,
     String,
     UniqueConstraint,
     func,
@@ -94,6 +96,14 @@ class FinancialAccount(Base):
     # is in place.
     account_number: Mapped[str | None] = mapped_column(
         String(50),
+        nullable=True,
+    )
+
+    # Uninvested cash held in a brokerage account (e.g. Stockbit RDN). For
+    # brokerage accounts the account's value is stocks + this cash, recorded
+    # automatically as a balance snapshot. NULL = not tracked.
+    cash_balance: Mapped[Decimal | None] = mapped_column(
+        Numeric(24, 8),
         nullable=True,
     )
 

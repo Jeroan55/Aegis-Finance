@@ -2,7 +2,7 @@
 from fastapi import FastAPI
 
 from app import web
-from app.api import accounts, net_worth
+from app.api import accounts, holdings, net_worth
 
 app = FastAPI(
     title="Aegis Finance API",
@@ -21,4 +21,5 @@ def health_check():
 
 app.include_router(accounts.router)
 app.include_router(net_worth.router)
+app.include_router(holdings.router)
 app.include_router(web.router)
